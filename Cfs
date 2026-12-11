@@ -1,0 +1,193 @@
+-- Android UI Resizer + Floating Toggle Wrapper
+do
+    local Players = game:GetService("Players")
+    local CoreGui = game:GetService("CoreGui")
+    local UserInputService = game:GetService("UserInputService")
+    local Workspace = game:GetService("Workspace")
+
+    local LocalPlayer = Players.LocalPlayer
+    local trackedGuis = {}
+    local uiVisible = true
+    local startTime = os.clock()
+
+    local toggleGui = Instance.new("ScreenGui")
+    toggleGui.Name = "AndroidUIToggle_CarForSale"
+    toggleGui.ResetOnSpawn = false
+    toggleGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    toggleGui.DisplayOrder = 999999
+
+    local parented = false
+    if type(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and hui then
+            parented = pcall(function() toggleGui.Parent = hui end)
+        end
+    end
+    if not parented then
+        parented = pcall(function() toggleGui.Parent = CoreGui end)
+    end
+    if not parented and LocalPlayer then
+        toggleGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    end
+
+    local toggleBtn = Instance.new("TextButton")
+    toggleBtn.Name = "ToggleBtn"
+    toggleBtn.Size = UDim2.new(0, 88, 0, 34)
+    toggleBtn.Position = UDim2.new(0, 14, 0, 70)
+    toggleBtn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+    toggleBtn.BackgroundTransparency = 0.15
+    toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    toggleBtn.Font = Enum.Font.GothamBold
+    toggleBtn.TextSize = 13
+    toggleBtn.Text = "Hide UI"
+    toggleBtn.AutoButtonColor = true
+    toggleBtn.Parent = toggleGui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = toggleBtn
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(90, 150, 255)
+    stroke.Thickness = 1.5
+    stroke.Parent = toggleBtn
+
+    local dragging, dragMoved = false, false
+    local dragStart, startPos
+
+    toggleBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragMoved = false
+            dragStart = input.Position
+            startPos = toggleBtn.Position
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - dragStart
+            if delta.Magnitude > 8 then dragMoved = true end
+            if dragMoved then
+                toggleBtn.Position = UDim2.new(
+                    startPos.X.Scale, startPos.X.Offset + delta.X,
+                    startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                )
+            end
+        end
+    end)
+
+    UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+            dragging = false
+            if not dragMoved then
+                uiVisible = not uiVisible
+                toggleBtn.Text = uiVisible and "Hide UI" or "Show UI"
+                for gui in pairs(trackedGuis) do
+                    if gui and gui.Parent then
+                        gui.Enabled = uiVisible
+                    else
+                        trackedGuis[gui] = nil
+                    end
+                end
+            end
+        end
+    end)
+
+    local function fitFrameToAndroid(frame)
+        if not (frame and frame.Parent) then return end
+        if not (frame:IsA("Frame") or frame:IsA("CanvasGroup") or frame:IsA("ImageLabel")) then return end
+
+        local camera = Workspace.CurrentCamera
+        if not camera then return end
+
+        for _ = 1, 15 do
+            if frame.AbsoluteSize.X > 10 and frame.AbsoluteSize.Y > 10 then break end
+            task.wait(0.05)
+        end
+
+        local vp = camera.ViewportSize
+        if vp.X <= 0 or vp.Y <= 0 then return end
+
+        local existingScale = frame:FindFirstChildOfClass("UIScale")
+        local currentScaleVal = (existingScale and existingScale.Scale > 0) and existingScale.Scale or 1
+        local rawW = frame.AbsoluteSize.X / currentScaleVal
+        local rawH = frame.AbsoluteSize.Y / currentScaleVal
+
+        if rawW < 220 or rawH < 150 then return end
+
+        local fitW = (vp.X * 0.84) / rawW
+        local fitH = (vp.Y * 0.78) / rawH
+        local targetScale = math.clamp(math.min(fitW, fitH, 0.85), 0.35, 1)
+
+        local uiScale = existingScale or Instance.new("UIScale")
+        uiScale.Scale = targetScale
+        uiScale.Parent = frame
+
+        frame.AnchorPoint = Vector2.new(0.5, 0.5)
+        frame.Position = UDim2.new(0.5, 0, 0.5, 0)
+    end
+
+    local function handleNewGui(gui)
+        if not gui or gui == toggleGui or not gui:IsA("ScreenGui") then return end
+        if trackedGuis[gui] or os.clock() - startTime > 25 then return end
+        trackedGuis[gui] = true
+
+        local function processChildren()
+            for _, child in ipairs(gui:GetChildren()) do
+                task.spawn(fitFrameToAndroid, child)
+            end
+        end
+
+        task.spawn(function()
+            task.wait(0.15)
+            processChildren()
+            task.wait(0.8)
+            processChildren()
+        end)
+
+        gui.ChildAdded:Connect(function(child)
+            if os.clock() - startTime <= 25 then
+                task.spawn(function()
+                    task.wait(0.15)
+                    fitFrameToAndroid(child)
+                end)
+            end
+        end)
+    end
+
+    local containers, seen = {}, {}
+    local function addContainer(c)
+        if c and not seen[c] then
+            seen[c] = true
+            table.insert(containers, c)
+        end
+    end
+
+    if type(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and hui then addContainer(hui) end
+    end
+    addContainer(CoreGui)
+    if LocalPlayer then
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if pg then addContainer(pg) end
+    end
+
+    local connections = {}
+    for _, container in ipairs(containers) do
+        local ok, conn = pcall(function()
+            return container.ChildAdded:Connect(handleNewGui)
+        end)
+        if ok and conn then table.insert(connections, conn) end
+    end
+
+    task.delay(25, function()
+        for _, conn in ipairs(connections) do
+            pcall(function() conn:Disconnect() end)
+        end
+    end)
+end
+
+-- Load the original script
+loadstring(game:HttpGet("https://raw.githubusercontent.com/fvbiioo007/carforsale/refs/heads/main/CarforSale"))()
